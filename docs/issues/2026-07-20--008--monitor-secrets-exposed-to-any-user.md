@@ -48,9 +48,9 @@ Ponieważ `POST /auth/register` jest otwarty, **każdy, kto się zarejestruje i 
 - [x] Sendery łapią też `httpx.InvalidURL` (to nie jest `HTTPError`); w Telegramie parsowanie JSON ma osobny `try`.
 - [x] Frontend: odpowiedź z `/secrets` jest ignorowana, jeśli w trakcie żądania zmienił się wyświetlany serwis. Placeholder nowego tokenu jest przetłumaczony i nie dubluje podpowiedzi.
 - [x] Testy: override `get_current_user` jest zdejmowany nawet przy błędzie startu klienta.
+- [x] Dodane `@vue/test-utils` i `SiteStoredTokenReveal.spec.ts`: brak pobrania przy montowaniu, pobranie tylko po „Pokaż”, ukrycie, odrzucenie spóźnionej odpowiedzi po zmianie serwisu (zweryfikowane mutacją: bez zabezpieczenia test pada), błąd pobrania.
 
 ### Otwarte / poza zakresem
 
 - ❓ `GET /monitor/alert-channels` (`CurrentUser`) zwraca `config` kanałów, czyli `webhook_url` Teams i `bot_token` Telegrama, **każdemu zalogowanemu użytkownikowi**. To ten sam problem co 008, do osobnego issue (wymaga też zmian w edycji kanałów we froncie).
 - Kolumna `sites.teams_webhook_url` nie jest używana przez dispatcher alertów (alerty idą przez kanały). Do decyzji, czy usunąć to pole.
-- Frontend nie ma `@vue/test-utils`, więc `SiteStoredTokenReveal.vue` nie ma testu komponentowego (pokrywają go type-check i lint).
