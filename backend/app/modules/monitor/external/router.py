@@ -26,6 +26,7 @@ from app.core.database import get_db
 
 from ..api_keys.db_models import SCOPE_READ_STATUSES, ApiKeyDB
 from ..api_keys.dependencies import require_api_key_scope
+from .sanitize import REDACTED, is_secret_key, sanitize_text
 from .schemas import ExternalSiteDetail, ExternalSiteSummary, ExternalSnapshotHistory, SnapshotType
 from .service import ExternalStatusService
 
@@ -39,10 +40,15 @@ _AUDIT_KEY_STATE = "external_api_key"
 
 
 def _audit_params(request: Request) -> dict[str, str]:
-    """Path + query parameters, bounded (they are caller-controlled)."""
-    params: dict[str, str] = {str(k): str(v) for k, v in request.path_params.items()}
+    """Path + query parameters, bounded and masked (they are caller-controlled).
+
+    Auth reads only the ``Authorization`` header, but a client could still put a key in the
+    query string by mistake, so secret-like names and credential-looking values are masked.
+    """
+    params: dict[str, str] = {str(k): sanitize_text(str(v), _AUDIT_MAX_VALUE) for k, v in request.path_params.items()}
     for key, value in list(request.query_params.multi_items())[:_AUDIT_MAX_PARAMS]:
-        params[key[:_AUDIT_MAX_VALUE]] = value[:_AUDIT_MAX_VALUE]
+        name = key[:_AUDIT_MAX_VALUE]
+        params[name] = REDACTED if is_secret_key(name) or name.lower() == "key" else sanitize_text(value, _AUDIT_MAX_VALUE)
     return params
 
 
