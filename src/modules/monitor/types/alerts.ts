@@ -34,12 +34,33 @@ export const DEFAULT_FILTERS: AlertChannelFilters = {
   re_alert_after_minutes: null,
 }
 
+/**
+ * Channel config as returned by the API — never contains secret values
+ * (Teams `webhook_url`, Telegram `bot_token`), only whether they are set.
+ */
+export interface AlertChannelPublicConfig {
+  hasWebhookUrl?: boolean
+  hasBotToken?: boolean
+  chat_id?: string
+  to?: string[]
+  subject_prefix?: string
+}
+
+/** GET /monitor/alert-channels/{id}/secrets — admin/owner only, audit-logged server-side. */
+export interface AlertChannelSecrets {
+  channelId: string
+  webhookUrl: string | null
+  botToken: string | null
+}
+
+export type AlertChannelSecretField = 'botToken' | 'webhookUrl'
+
 export interface AlertChannel {
   id: string
   name: string
   type: AlertChannelType
   enabled: boolean
-  config: Record<string, unknown>
+  config: AlertChannelPublicConfig
   filters: AlertChannelFilters
   createdAt: string
   updatedAt: string
@@ -56,6 +77,7 @@ export interface AlertChannelCreate {
 export interface AlertChannelUpdate {
   name?: string
   enabled?: boolean
+  /** A secret omitted (or empty) here keeps its stored value. */
   config?: Record<string, unknown>
   filters?: AlertChannelFilters
 }

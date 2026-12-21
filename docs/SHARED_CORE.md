@@ -52,7 +52,7 @@ rules for keeping them in sync until a proper shared package exists.
 |------|-----------------|
 | `config.py` | Brand defaults (APP name, WebAuthn RP), domain-specific settings |
 | `security_headers.py` | CSP `connect-src` domain (`gear-stack.ovh` vs none) |
-| `app_factory.py` | Sentry / router wiring. **Pending mirror (2026-12, security):** `sentry_sdk.init(include_local_variables=False)` — frame locals held webhook URLs / bot tokens / `Authorization` headers (issue 008) |
+| `app_factory.py` | Sentry / router wiring. **Pending mirror (2026-12, security):** `sentry_sdk.init(include_local_variables=False)` — frame locals held webhook URLs / bot tokens / `Authorization` headers (issue 008); `event_scrubber=EventScrubber(denylist=[*DEFAULT_DENYLIST, "webhook_url", "bot_token", …], recursive=True)` — request bodies on error events (issue 015). Generic, mirror as-is |
 | `logging_config.py` | **Pending mirror (2026-12, security):** `httpx`/`httpcore` loggers pinned to WARNING — at INFO they log full request URLs incl. credentials (issue 008) |
 | `auth/token_blacklist.py` | Behavioural drift (same size, different content) |
 | `convert_empty_strings_middleware.py` | — |

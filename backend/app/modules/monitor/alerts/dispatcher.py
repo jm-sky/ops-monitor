@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from app.core.database import AsyncSessionLocal
 
 from ..db_models import SiteDB, SiteSnapshotDB
+from .channel_config import redact
 from .db_models import AlertChannelDB, AlertEventDB
 from .repositories import AlertChannelRepository, AlertEventRepository
 from .senders.base import AlertPayload, BaseSender
@@ -230,12 +231,14 @@ async def _send_to_channel(
             status,
         )
     except Exception as e:
+        # No exc_info: a traceback repeats the raw exception message, and a sender
+        # bug could put a webhook URL / bot token there. Message is redacted instead.
         logger.error(
-            "Failed to send alert via %s (%s): %s",
+            "Failed to send alert via %s (%s): %s: %s",
             channel.name,
             channel.type,
-            e,
-            exc_info=True,
+            type(e).__name__,
+            redact(str(e), channel.config),
         )
         return  # Don't record the event if sending failed
 
@@ -252,6 +255,7 @@ async def test_channel(channel: AlertChannelDB) -> tuple[bool, str]:
         return False, f"Unknown channel type: {channel.type}"
     try:
         message = await sender.test(channel.config)
-        return True, message
+        return True, redact(message, channel.config)
     except Exception as e:
-        return False, str(e)
+        # Returned in the API response — never let a secret value through.
+        return False, redact(str(e), channel.config)

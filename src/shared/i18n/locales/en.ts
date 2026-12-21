@@ -268,6 +268,10 @@ export default {
       test: 'Test',
       noChannels: 'No alert channels configured',
       noChannelsHint: 'Add a channel to receive alerts when site status changes.',
+      secretStored: 'A secret is stored',
+      secretKeepHint: 'Leave the field below blank to keep the current value.',
+      secretNewPlaceholder: 'New value (optional)',
+      secretRevealError: 'Failed to load the secret',
       fields: {
         name: 'Name',
         type: 'Type',

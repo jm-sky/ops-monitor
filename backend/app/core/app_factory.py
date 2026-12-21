@@ -68,6 +68,7 @@ def init_sentry() -> None:
         from sentry_sdk.integrations.fastapi import FastApiIntegration
         from sentry_sdk.integrations.logging import LoggingIntegration
         from sentry_sdk.integrations.sqlalchemy import SqlalchemyIntegration
+        from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
 
         def before_send(event: Any, hint: dict[str, Any]) -> Any:
             """Filter out expected errors that shouldn't be reported to Sentry."""
@@ -122,6 +123,13 @@ def init_sentry() -> None:
             # polling `Authorization` headers); the default scrubber only matches exact
             # top-level names, so don't send locals at all.
             include_local_variables=False,
+            # Request bodies are attached to error events; the default denylist does not
+            # know credential field names like `webhook_url` / `bot_token` (alert-channel
+            # create/update) or `teamsWebhookUrl`. Match them at any depth.
+            event_scrubber=EventScrubber(
+                denylist=[*DEFAULT_DENYLIST, "webhook_url", "webhookurl", "teamswebhookurl", "bot_token", "bottoken"],
+                recursive=True,
+            ),
             before_send=before_send,  # Filter out expected errors
         )
     except ImportError:

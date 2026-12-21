@@ -1,9 +1,21 @@
 import { apiClient } from '@/shared/services/apiClient'
-import type { AlertChannel, AlertChannelCreate, AlertChannelUpdate, AlertEvent } from '../types/alerts'
+import type {
+  AlertChannel,
+  AlertChannelCreate,
+  AlertChannelSecrets,
+  AlertChannelUpdate,
+  AlertEvent,
+} from '../types/alerts'
 
 class AlertChannelService {
   async list(): Promise<AlertChannel[]> {
     const response = await apiClient.get<AlertChannel[]>('/monitor/alert-channels')
+    return response.data
+  }
+
+  /** Admin/owner only; every call is audit-logged. Never cache the result. */
+  async getSecrets(id: string): Promise<AlertChannelSecrets> {
+    const response = await apiClient.get<AlertChannelSecrets>(`/monitor/alert-channels/${id}/secrets`)
     return response.data
   }
 
