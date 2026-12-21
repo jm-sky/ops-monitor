@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- **Monitor: site secrets never in regular API responses** (issue 008, extension). `GET /monitor/sites`, `/monitor/site-statuses`, `/monitor/sites/{id}` and the `POST`/`PUT /monitor/sites` responses no longer contain `token` or `teamsWebhookUrl` for **any** role (previously admins/owners got them in plain text). They now expose `hasToken` / `hasTeamsWebhook` booleans instead.
+- New `GET /monitor/sites/{id}/secrets` (admin or owner only) returns the polling token and Teams webhook. Every call is logged on the `app.audit.monitor_secrets` logger (user id/email, site id/name, which secrets are set). The values themselves are never logged.
+- **Frontend**: the edit-site dialog shows a mask when a token is stored and fetches it only after clicking "Show" (not cached). An empty token input on save still means "keep the current token".
+- Alert senders no longer leak channel credentials: Teams/Telegram errors are re-raised without the httpx message, which embedded the webhook URL / bot token. Those messages reached logs and the test-channel response. `httpx`/`httpcore` loggers are pinned to WARNING because at INFO they log full request URLs.
 - **Agent container hardened by default.** The host's whole `/var/run` is no longer mounted. That mount exposed `docker.sock`, `containerd.sock` and D-Bus, so a compromised agent meant root on the host. Instead, only `/run/ops-monitor-agent/reboot` (copies of `reboot-required*`) is mounted read-only at `/host/reboot`. The container runs as uid/gid 10001 with `read_only`, `tmpfs: /tmp`, `cap_drop: ALL` and `no-new-privileges`. This applies to `agent/docker-compose.yml` and the `agent` profile in the root compose files.
 - Root compose files: removed `pid: 'host'` from the `agent` service.
 - `scripts/agent-install.sh`: systemd unit sandboxed with `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `PrivateDevices`, an empty `CapabilityBoundingSet` and related settings.

@@ -55,12 +55,20 @@ class SiteUpdate(BaseModel):
 
 
 class SiteResponse(BaseModel):
+    """Site as returned by every list/detail/create/update endpoint.
+
+    Never carries the polling bearer `token` or the `teamsWebhookUrl` — for any
+    role. Those are credentials; clients only learn whether they are set
+    (`hasToken`, `hasTeamsWebhook`). The values themselves are available solely
+    via the audited admin endpoint `GET /monitor/sites/{id}/secrets`
+    (`SiteSecretsResponse`). See docs/issues/2026-07-20--008.
+    """
+
     id: str
     name: str
     description: str | None = None
     healthUrl: str | None = None
     systemUrl: str | None = None
-    token: str | None = None
     tags: list[str] | None = None
     enabled: bool
     pollingHealth: int
@@ -69,17 +77,26 @@ class SiteResponse(BaseModel):
     pollingReboot: int
     sslCheckUrl: str | None = None
     pollingSsl: int
-    teamsWebhookUrl: str | None = None
     serverLabel: str | None = None
     environment: str | None = None
     verifySSL: bool = True
     internetFacing: bool = False
     ip: str | None = None
     expectedMeta: dict[str, MetaValue] | None = None
+    hasToken: bool = False
+    hasTeamsWebhook: bool = False
     createdAt: datetime
     updatedAt: datetime
 
     model_config = {"from_attributes": True}
+
+
+class SiteSecretsResponse(BaseModel):
+    """Polling credentials of a site — admin/owner only, every read is audit-logged."""
+
+    siteId: str
+    token: str | None = None
+    teamsWebhookUrl: str | None = None
 
 
 class SiteSnapshotResponse(BaseModel):

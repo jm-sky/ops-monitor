@@ -44,6 +44,12 @@ def configure_logging() -> None:
         file_handler.setFormatter(formatter)
         root_logger.addHandler(file_handler)
 
+    # httpx/httpcore log every request URL at INFO ("HTTP Request: POST https://…").
+    # Some outbound URLs carry credentials (Teams incoming-webhook URLs, Telegram
+    # bot tokens), so keep these loggers at WARNING in every environment.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
+
     # Suppress noisy third-party loggers in production
     if settings.is_production():
         logging.getLogger("uvicorn.access").setLevel(logging.WARNING)

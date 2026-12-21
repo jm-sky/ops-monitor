@@ -22,14 +22,21 @@ class TelegramSender(BaseSender):
         text = _format_message(payload)
         url = TELEGRAM_API.format(token=bot_token)
 
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.post(
-                url,
-                json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"},
-            )
-            data = resp.json()
-            if not data.get("ok"):
-                raise RuntimeError(f"Telegram API error: {data.get('description', 'unknown')}")
+        # The bot token is part of the URL — never let httpx exception messages
+        # (which may embed the URL) reach logs or API responses.
+        try:
+            async with httpx.AsyncClient(timeout=10) as client:
+                resp = await client.post(
+                    url,
+                    json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"},
+                )
+                data = resp.json()
+        except httpx.HTTPError as e:
+            raise RuntimeError(f"Telegram API request failed: {type(e).__name__}") from None
+        except ValueError:
+            raise RuntimeError(f"Telegram API returned a non-JSON response (HTTP {resp.status_code})") from None
+        if not data.get("ok"):
+            raise RuntimeError(f"Telegram API error: {data.get('description', 'unknown')}")
 
     async def test(self, config: dict[str, Any]) -> str:
         test_payload = AlertPayload(

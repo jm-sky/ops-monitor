@@ -55,7 +55,6 @@ class SiteDB(Base):
             "description": self.description,
             "healthUrl": self.health_url,
             "systemUrl": self.system_url,
-            "token": self.token,
             "enabled": self.enabled,
             "pollingHealth": self.polling_health,
             "pollingSystem": self.polling_system,
@@ -63,7 +62,6 @@ class SiteDB(Base):
             "pollingReboot": self.polling_reboot,
             "sslCheckUrl": self.ssl_check_url,
             "pollingSsl": self.polling_ssl,
-            "teamsWebhookUrl": self.teams_webhook_url,
             "serverLabel": self.server_label,
             "environment": self.environment,
             "tags": self.tags,
@@ -71,8 +69,19 @@ class SiteDB(Base):
             "internetFacing": self.internet_facing,
             "ip": self.ip,
             "expectedMeta": self.expected_meta,
+            # Secrets are never serialized — only whether they are set.
+            # Values: `to_secrets()` (audited admin endpoint only).
+            "hasToken": bool(self.token),
+            "hasTeamsWebhook": bool(self.teams_webhook_url),
             "createdAt": self.created_at,
             "updatedAt": self.updated_at,
+        }
+
+    def to_secrets(self) -> dict[str, Any]:
+        return {
+            "siteId": str(self.id),
+            "token": self.token,
+            "teamsWebhookUrl": self.teams_webhook_url,
         }
 
 

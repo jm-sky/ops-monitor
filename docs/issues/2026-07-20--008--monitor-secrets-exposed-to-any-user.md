@@ -24,3 +24,24 @@ Ponieważ `POST /auth/register` jest otwarty, **każdy, kto się zarejestruje i 
 ## Weryfikacja
 
 `GET /monitor/sites` jako zwykły (nie-admin) użytkownik nie zawiera `token` ani `teamsWebhookUrl` w payloadzie.
+
+## Rozszerzenie 2026-12-21: sekrety poza odpowiedziami dla wszystkich ról
+
+**Powód:** po pierwszej poprawce `token` i `teamsWebhookUrl` nadal szły jawnym tekstem do każdego admina i ownera w `GET /monitor/sites`, `/site-statuses` i `/sites/{id}`, a także w odpowiedziach `POST`/`PUT`. Odpowiedzi API trafią też do klientów innych niż UI (MCP dla AI), więc sekrety nie mogą być w zwykłych odpowiedziach.
+
+### Checklist
+
+- [x] `SiteResponse` (a przez to `SiteStatusResponse`) nie zawiera `token` ani `teamsWebhookUrl` dla żadnej roli. Zamiast nich są `hasToken: bool` i `hasTeamsWebhook: bool`. Źródło to `SiteDB.to_response()`, więc nie trzeba pamiętać o redakcji w routerze.
+- [x] `GET /monitor/sites/{id}/secrets` (`AdminOrOwnerUser`) zwraca `{siteId, token, teamsWebhookUrl}`. Każde użycie zapisuje się na loggerze `app.audit.monitor_secrets` (user id/email, site id/name, `has_token`, `has_teams_webhook`; czas z formattera). Wartości sekretów nie trafiają do logu.
+- [x] Frontend: `EditSiteDialog` przy `hasToken` pokazuje maskę (`SiteStoredTokenReveal.vue`). Token jest pobierany dopiero po kliknięciu „Pokaż”, bez cache TanStack Query. Pusty input przy zapisie oznacza brak zmiany tokenu (pole `token` nie jest wysyłane).
+- [x] Testy regresyjne (`backend/tests/test_monitor_router.py`): listy, detal, create i update nie zawierają `token`/`teamsWebhookUrl` dla admina, ownera i zwykłego usera (na prawdziwym `SiteDB`); `/secrets` zwraca 403 dla nie-admina, 200 dla admina i ownera (wraz z wpisem audytu bez wartości) oraz 404 dla nieistniejącego serwisu.
+- [x] Przegląd wycieków przez logi, wyjątki i snapshoty:
+  - token pollingu idzie tylko w nagłówku `Authorization`, więc nie trafia do `error` (`str(e)` z httpx zawiera najwyżej URL) ani do `rawData` (to body odpowiedzi serwisu) ✅
+  - **znalezione i poprawione:** `TeamsSender` zgłaszał `HTTPStatusError` z pełnym URL webhooka w treści, a ten trafiał do logu dispatchera (`exc_info`) i do odpowiedzi „test channel”. Teraz błąd jest sanityzowany (`from None`). Tak samo `TelegramSender`, gdzie bot token jest w URL. Testy: `backend/tests/test_alert_senders_redaction.py`.
+  - **znalezione i poprawione:** loggery `httpx`/`httpcore` na INFO logują pełny URL każdego żądania (webhook, `api.telegram.org/bot<token>`). Są teraz przypięte do WARNING w `app/core/logging_config.py`. To shared core, więc trzeba przenieść zmianę do gear-stack.
+
+### Otwarte / poza zakresem
+
+- ❓ `GET /monitor/alert-channels` (`CurrentUser`) zwraca `config` kanałów, czyli `webhook_url` Teams i `bot_token` Telegrama, **każdemu zalogowanemu użytkownikowi**. To ten sam problem co 008, do osobnego issue (wymaga też zmian w edycji kanałów we froncie).
+- Kolumna `sites.teams_webhook_url` nie jest używana przez dispatcher alertów (alerty idą przez kanały). Do decyzji, czy usunąć to pole.
+- Frontend nie ma `@vue/test-utils`, więc `SiteStoredTokenReveal.vue` nie ma testu komponentowego (pokrywają go type-check i lint).

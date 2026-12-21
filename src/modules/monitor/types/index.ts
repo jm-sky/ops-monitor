@@ -8,7 +8,6 @@ export interface Site {
   description: string | null
   healthUrl: string | null
   systemUrl: string | null
-  token: string | null
   tags: string[] | null
   enabled: boolean
   pollingHealth: number
@@ -17,15 +16,24 @@ export interface Site {
   pollingReboot: number
   sslCheckUrl: string | null
   pollingSsl: number
-  teamsWebhookUrl: string | null
   serverLabel: string | null
   environment: string | null
   ip: string | null
   verifySSL: boolean
   internetFacing: boolean
   expectedMeta: Record<string, MetaValue> | null
+  /** Secrets are never sent with a site — only whether they are set. */
+  hasToken: boolean
+  hasTeamsWebhook: boolean
   createdAt: TDateTime
   updatedAt: TDateTime
+}
+
+/** GET /monitor/sites/{id}/secrets — admin/owner only, audit-logged server-side. */
+export interface SiteSecrets {
+  siteId: string
+  token: string | null
+  teamsWebhookUrl: string | null
 }
 
 export interface HealthComponent {

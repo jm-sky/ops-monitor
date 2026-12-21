@@ -4,6 +4,7 @@ import type {
   PackageUpdatesPage,
   Site,
   SiteCreate,
+  SiteSecrets,
   SiteSnapshot,
   SiteStatus,
   SiteUpdate,
@@ -33,6 +34,12 @@ class MonitorService {
 
   async getSite(id: string): Promise<SiteStatus> {
     const response = await apiClient.get<SiteStatus>(`/monitor/sites/${id}`)
+    return response.data
+  }
+
+  /** Reveal polling secrets on explicit user action only — do not cache (no TanStack Query). */
+  async getSiteSecrets(id: string): Promise<SiteSecrets> {
+    const response = await apiClient.get<SiteSecrets>(`/monitor/sites/${id}/secrets`)
     return response.data
   }
 

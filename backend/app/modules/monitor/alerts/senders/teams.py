@@ -17,9 +17,18 @@ class TeamsSender(BaseSender):
             raise ValueError("Teams channel missing webhook_url")
 
         card = _build_adaptive_card(payload)
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.post(webhook_url, json=card)
-            resp.raise_for_status()
+        # The webhook URL *is* the credential. httpx puts the full URL into its
+        # exception messages ("... for url 'https://…/webhookb2/…'"), which end up in
+        # logs (dispatcher, exc_info) and in the test-channel API response — so
+        # re-raise a sanitized error and drop the original chain (`from None`).
+        try:
+            async with httpx.AsyncClient(timeout=10) as client:
+                resp = await client.post(webhook_url, json=card)
+                resp.raise_for_status()
+        except httpx.HTTPStatusError as e:
+            raise RuntimeError(f"Teams webhook returned HTTP {e.response.status_code}") from None
+        except httpx.HTTPError as e:
+            raise RuntimeError(f"Teams webhook request failed: {type(e).__name__}") from None
 
     async def test(self, config: dict[str, Any]) -> str:
         webhook_url = config.get("webhook_url", "")
