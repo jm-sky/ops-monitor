@@ -52,5 +52,6 @@ Ponieważ `POST /auth/register` jest otwarty, **każdy, kto się zarejestruje i 
 
 ### Otwarte / poza zakresem
 
-- ❓ `GET /monitor/alert-channels` (`CurrentUser`) zwraca `config` kanałów, czyli `webhook_url` Teams i `bot_token` Telegrama, **każdemu zalogowanemu użytkownikowi**. To ten sam problem co 008, do osobnego issue (wymaga też zmian w edycji kanałów we froncie).
+Sekrety kanałów alertów (`GET /monitor/alert-channels`) zostały rozwiązane w [issue 015](./2026-12-21--015--alert-channel-secrets-exposed.md).
+
 - Kolumna `sites.teams_webhook_url` nie jest używana przez dispatcher alertów (alerty idą przez kanały). Do decyzji, czy usunąć to pole.

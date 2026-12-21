@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Security
+- **Monitor: alert-channel secrets never in regular API responses** (issue 015). `GET /monitor/alert-channels` (any logged-in user), `/alert-channels/{id}` and the create/update responses no longer contain the Teams `webhook_url` or the Telegram `bot_token` for **any** role. `config` now carries `hasWebhookUrl` / `hasBotToken` plus non-secret fields (`chat_id`, `to`, `subject_prefix`); unknown config keys are dropped from responses.
+- New `GET /monitor/alert-channels/{id}/secrets` (admin or owner only) returns the webhook URL / bot token. Audited the same way as site secrets (`logs` table + `app.audit.monitor_secrets`, which secrets are set, never the values; fail closed; `Cache-Control: no-store`).
+- `PUT /monitor/alert-channels/{id}`: a secret that is missing or empty in `config` keeps its stored value, so a PUT can no longer wipe a credential by omission.
+- **Frontend**: the edit-channel dialog shows a mask when a webhook / bot token is stored and fetches it only after clicking "Show" (not cached). An empty input on save keeps the current value.
+- Alert dispatcher logs failed sends without a traceback and with channel secrets redacted; the test-channel message is redacted too.
+- Sentry: `event_scrubber` denylist extended with `webhook_url`, `bot_token`, `teamsWebhookUrl` (recursive), because request bodies of failed create/update calls are attached to error events.
 - **Monitor: site secrets never in regular API responses** (issue 008, extension). `GET /monitor/sites`, `/monitor/site-statuses`, `/monitor/sites/{id}` and the `POST`/`PUT /monitor/sites` responses no longer contain `token` or `teamsWebhookUrl` for **any** role (previously admins/owners got them in plain text). They now expose `hasToken` / `hasTeamsWebhook` booleans instead.
 - New `GET /monitor/sites/{id}/secrets` (admin or owner only) returns the polling token and Teams webhook. Every call is audited in the `logs` table and on the `app.audit.monitor_secrets` logger (user id/email, site id/name, which secrets are set), and the values themselves are never logged. If the audit row cannot be written, no secrets are returned. Responses carry `Cache-Control: no-store`.
 - Sentry no longer sends frame local variables (`include_local_variables=False`), because they could hold webhook URLs, bot tokens and `Authorization` headers.

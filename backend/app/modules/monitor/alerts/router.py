@@ -4,17 +4,21 @@ import logging
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.modules.auth.dependencies import AdminUser, CurrentUser
+from app.modules.auth.dependencies import AdminOrOwnerUser, AdminUser, CurrentUser
+from app.modules.logs.router import get_log_service
+from app.modules.logs.service import LogService
 
+from .channel_config import SECRET_FIELDS, merge_config_update
 from .dispatcher import test_channel
 from .repositories import AlertChannelRepository, AlertEventRepository
 from .schemas import (
     AlertChannelCreate,
     AlertChannelResponse,
+    AlertChannelSecretsResponse,
     AlertChannelUpdate,
     AlertEventResponse,
     TestAlertResponse,
@@ -22,6 +26,8 @@ from .schemas import (
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+# Same audit channel as site secrets — never log the secret values themselves.
+audit_logger = logging.getLogger("app.audit.monitor_secrets")
 
 
 @router.get(
@@ -78,6 +84,43 @@ async def get_channel(
     return AlertChannelResponse(**channel.to_response())
 
 
+@router.get(
+    "/alert-channels/{channel_id}/secrets",
+    response_model=AlertChannelSecretsResponse,
+    summary="Reveal a channel's secret config (webhook URL / bot token; admin/owner, audit-logged)",
+)
+async def get_channel_secrets(
+    channel_id: uuid.UUID,
+    current_user: AdminOrOwnerUser,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    log_service: Annotated[LogService, Depends(get_log_service)],
+    response: Response,
+) -> AlertChannelSecretsResponse:
+    channel = await AlertChannelRepository(db).get_by_id(channel_id)
+    if not channel:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Channel not found")
+
+    # Who / which channel / which secrets are set — never the values. `%r` on
+    # user-controlled strings prevents log-line forging (e.g. a name containing "\n").
+    config = channel.config or {}
+    secrets_set = sorted(key for key in SECRET_FIELDS.get(channel.type, {}) if config.get(key))
+    user_id = getattr(current_user, "id", None)
+    user_email = getattr(current_user, "email", None)
+    message = f"monitor.alert_channel_secrets.read user_id={user_id!r} user_email={user_email!r} " f"channel_id={str(channel.id)!r} channel_name={channel.name!r} channel_type={channel.type!r} " f"secrets_set={secrets_set!r}"
+    # Durable audit trail (logs table). Fail closed: if the read cannot be audited,
+    # the secrets are not returned (exception → 500).
+    await log_service.log_info(
+        message,
+        module="monitor",
+        function="get_channel_secrets",
+        user_id=str(user_id) if user_id is not None else None,
+    )
+    audit_logger.warning("%s", message)
+
+    response.headers["Cache-Control"] = "no-store"
+    return AlertChannelSecretsResponse(**channel.to_secrets())
+
+
 @router.put(
     "/alert-channels/{channel_id}",
     response_model=AlertChannelResponse,
@@ -95,6 +138,10 @@ async def update_channel(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Channel not found")
 
     update_data = {k: v for k, v in data.model_dump().items() if v is not None}
+    if "config" in update_data:
+        # A missing/empty secret keeps the stored one — the UI never has the value
+        # (it only sees `has*` flags), so an empty input must not wipe the credential.
+        update_data["config"] = merge_config_update(channel.type, channel.config, update_data["config"])
     channel = await repo.update(channel, update_data)
     return AlertChannelResponse(**channel.to_response())
 

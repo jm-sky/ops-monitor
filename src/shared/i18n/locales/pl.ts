@@ -268,6 +268,10 @@ export default {
       test: 'Test',
       noChannels: 'Brak skonfigurowanych kanałów alertów',
       noChannelsHint: 'Dodaj kanał, aby otrzymywać alerty o zmianach statusu stron.',
+      secretStored: 'Sekret jest zapisany',
+      secretKeepHint: 'Zostaw pole poniżej puste, aby zachować obecną wartość.',
+      secretNewPlaceholder: 'Nowa wartość (opcjonalnie)',
+      secretRevealError: 'Nie udało się pobrać sekretu',
       fields: {
         name: 'Nazwa',
         type: 'Typ',

@@ -16,6 +16,7 @@ import type { AlertChannel, AlertChannelFilters, AlertChannelUpdate } from '../t
 import { alertChannelService } from '../services/alertChannelService'
 import { DEFAULT_FILTERS } from '../types/alerts'
 import ChannelFiltersForm from './ChannelFiltersForm.vue'
+import ChannelStoredSecretReveal from './ChannelStoredSecretReveal.vue'
 
 const open = defineModel<boolean>('open', { required: true })
 const props = defineProps<{ channel: AlertChannel }>()
@@ -36,6 +37,10 @@ const filters = ref<AlertChannelFilters>({
   quiet_hours: { ...DEFAULT_FILTERS.quiet_hours },
 })
 
+// Secrets are never sent to the client — only whether they are set.
+const hasWebhookUrl = computed(() => !!props.channel.config?.hasWebhookUrl)
+const hasBotToken = computed(() => !!props.channel.config?.hasBotToken)
+
 const channelLabel = computed(() => ({
   teams: 'MS Teams',
   email: 'Email',
@@ -46,11 +51,12 @@ function loadFromChannel() {
   const c = props.channel
   name.value = c.name
   const cfg = c.config ?? {}
-  teamsWebhook.value = String(cfg.webhook_url ?? '')
+  // Secret inputs start empty: empty on save = keep the stored value.
+  teamsWebhook.value = ''
   const emailToVal = cfg.to
   emailTo.value = Array.isArray(emailToVal) ? emailToVal.join(', ') : ''
   emailPrefix.value = String(cfg.subject_prefix ?? '[OpsMonitor]')
-  telegramToken.value = String(cfg.bot_token ?? '')
+  telegramToken.value = ''
   telegramChatId.value = String(cfg.chat_id ?? '')
 
   filters.value = {
@@ -73,20 +79,26 @@ watch(
 
 const isValid = computed(() => {
   if (!name.value) return false
-  if (props.channel.type === 'teams') return !!teamsWebhook.value
+  if (props.channel.type === 'teams') return !!teamsWebhook.value || hasWebhookUrl.value
   if (props.channel.type === 'email') return !!emailTo.value
-  if (props.channel.type === 'telegram') return !!telegramToken.value && !!telegramChatId.value
+  if (props.channel.type === 'telegram') return (!!telegramToken.value || hasBotToken.value) && !!telegramChatId.value
   return false
 })
 
 function buildConfig(): Record<string, unknown> {
   const t = props.channel.type
-  if (t === 'teams') return { webhook_url: teamsWebhook.value }
+  // A secret is only sent when a new value was typed; omitted = unchanged server-side.
+  if (t === 'teams') return teamsWebhook.value ? { webhook_url: teamsWebhook.value } : {}
   if (t === 'email') {
     const to = emailTo.value.split(',').map(s => s.trim()).filter(Boolean)
     return { to, subject_prefix: emailPrefix.value || '[OpsMonitor]' }
   }
-  if (t === 'telegram') return { bot_token: telegramToken.value, chat_id: telegramChatId.value }
+  if (t === 'telegram') {
+    return {
+      ...(telegramToken.value && { bot_token: telegramToken.value }),
+      chat_id: telegramChatId.value,
+    }
+  }
   return {}
 }
 
@@ -136,7 +148,14 @@ async function submit() {
         <template v-if="props.channel.type === 'teams'">
           <div class="space-y-1.5">
             <Label for="edit-teams-webhook">Webhook URL *</Label>
-            <Input id="edit-teams-webhook" v-model="teamsWebhook" />
+            <ChannelStoredSecretReveal v-if="hasWebhookUrl" :channel-id="props.channel.id" field="webhookUrl" />
+            <Input
+              id="edit-teams-webhook"
+              v-model="teamsWebhook"
+              type="password"
+              autocomplete="off"
+              :placeholder="hasWebhookUrl ? t('monitor.alerts.secretNewPlaceholder', 'New value (optional)') : undefined"
+            />
           </div>
         </template>
 
@@ -154,10 +173,13 @@ async function submit() {
         <template v-else-if="props.channel.type === 'telegram'">
           <div class="space-y-1.5">
             <Label for="edit-tg-token">Bot token *</Label>
+            <ChannelStoredSecretReveal v-if="hasBotToken" :channel-id="props.channel.id" field="botToken" />
             <Input
               id="edit-tg-token"
               v-model="telegramToken"
               type="password"
+              autocomplete="off"
+              :placeholder="hasBotToken ? t('monitor.alerts.secretNewPlaceholder', 'New value (optional)') : undefined"
             />
           </div>
           <div class="space-y-1.5">

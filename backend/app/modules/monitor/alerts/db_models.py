@@ -11,6 +11,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 
+from .channel_config import public_config, secret_values
+
 
 class AlertChannelDB(Base):
     __tablename__ = "alert_channels"
@@ -35,11 +37,16 @@ class AlertChannelDB(Base):
             "name": self.name,
             "type": self.type,
             "enabled": self.enabled,
-            "config": self.config,
+            # Secure by default: secret values (webhook URL, bot token) are never
+            # serialized, only `has*` flags. Values: `to_secrets()` (audited admin endpoint).
+            "config": public_config(self.type, self.config),
             "filters": self.filters or {},
             "createdAt": self.created_at,
             "updatedAt": self.updated_at,
         }
+
+    def to_secrets(self) -> dict[str, Any]:
+        return {"channelId": str(self.id), **secret_values(self.type, self.config)}
 
 
 class AlertEventDB(Base):
