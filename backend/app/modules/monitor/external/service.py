@@ -113,5 +113,6 @@ class ExternalStatusService:
         site = await self.sites.get_by_id(site_id)
         if site is None:
             return None
-        snaps = await self.snapshots.get_history(site_id, snapshot_type, limit=limit)
+        # Same rule as summary/detail: no snapshots for a type whose URL was removed.
+        snaps = await self.snapshots.get_history(site_id, snapshot_type, limit=limit) if _is_configured(site, snapshot_type) else []
         return ExternalSnapshotHistory(siteId=str(site.id), snapshotType=snapshot_type, items=[snapshot_response(s) for s in snaps])

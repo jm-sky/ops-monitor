@@ -41,6 +41,22 @@ Poza zakresem tej gałęzi: serwer MCP (`mcp/`, osobno), ELK (OM-2), rate limiti
   - (d) sanityzacja: `id_klienta`/`id_biura` w różnych składniach, długie napisy, URL z query, e-mail, NIP/PESEL, sekrety, przycięcie listy, głębokości i rozmiaru, rozdział pól niezaufanych;
   - (e) rozmiar `/external/sites` dla 20 serwisów z pełnymi snapshotami: **10 121 B (~506 B/serwis)**, próg testu < 12 kB; detal serwisu z ogromnym `rawData` < 20 kB.
 
+## Przegląd niezależny (2026-12-21) i poprawki
+
+Przegląd agenta i uwagi użytkownika wykazały, że sanitizer przepuszczał część realnych kształtów danych. Poprawione na tej gałęzi, z testem regresyjnym dla każdego punktu:
+
+- identyfikatory jako liczby, listy i camelCase (`pesel_klienta: 85010112345`, `id_klientow: [..]`, `idKlienta`, `clientId`) → klucz identyfikatora maskuje całe poddrzewo; liczby 10–11-cyfrowe są maskowane;
+- sekrety w wolnym tekście: `token=…`, `password=…`, `"api_key": "…"`, `Bearer …`/`Basic …`, `opsm_…`, query w względnych URL-ach (`/api/x?token=…`), `idKlienta=`, `id_klienta%3D…`, escapowany JSON; numer klienta po słowie `client`/`klienta`/`biura` (`client 1001693`);
+- klasyfikacja klucza sekretnego/identyfikatora na **surowym** kluczu (wcześniej maskowanie cyfr albo przycięcie klucza gubiło sufiks `token`);
+- sekrety w ścieżce URL: hosty webhooków (Teams, Slack, Telegram, Discord) → `/***`, segmenty z `@` albo długie tokeny z cyframi (≥ 24 znaki) → `***`;
+- liczba kluczy w słowniku ≤ 200 (`_omittedKeys`), `_fit_to_size` liczony liniowo: 60 tys. kluczy w 5 ms zamiast 4,4 s;
+- warianty wolnego tekstu (`error_message`, `errorMessage`, `description`, `output`, …) z wartością tekstową też trafiają do `serviceText`;
+- nadmiarowe maskowanie: `*_id` maskowane tylko, gdy nazwa wskazuje klienta/osobę/biuro (`kafka_group_id`, `site_id` zostają);
+- audyt: query o nazwie sekretopodobnej lub `key` → `***`, wartości przez `sanitize_text` (np. `opsm_***`), parametry ścieżki przycięte do 100 znaków;
+- historia snapshotów pomija typ bez skonfigurowanego URL-a (spójnie z listą i detalem).
+
+Nieruszone (nity): kolizja ścieżek w `serviceText` (`"a.b"` vs `a.b`) nadpisuje wartość (strata danych, nie wyciek); pojedynczy klucz najwyższego poziomu > 16 kB jest pomijany w całości.
+
 ## Weryfikacja
 
 ```bash
@@ -53,5 +69,7 @@ curl -H "Authorization: Bearer opsm_…" https://<host>/api/monitor/sites   # �
 
 - ❓ Budżet kontekstu: szkic zakładał < 8 kB dla `ops_overview`. Surowe `/external/sites` dla 20 serwisów ma ~10 kB. Serwer MCP może skrócić wynik (np. pominąć URL-e i `null`), albo endpoint może dostać tryb `?fields=`. Do decyzji przy implementacji MCP.
 - ❓ Progi „wymaga uwagi” (dysk, aktualizacje bezpieczeństwa, dni do wygaśnięcia SSL) wymagają danych z `rawData`. Lista kompaktowa podaje tylko statusy, więc `ops_overview` musi albo pobrać detal każdego serwisu (N żądań), albo lista musi dostać kilka liczb (`disk.percent`, `security_updates`, `days_remaining`). Do decyzji.
-- 🟡 Maskowanie ciągów 10–11 cyfr obejmuje też uniksowe znaczniki czasu zapisane jako **napisy**. Liczby (JSON number) nie są maskowane.
+- 🟡 Maskowanie ciągów 10–11 cyfr obejmuje też uniksowe znaczniki czasu i wartości w bajtach (napisy i liczby). Agent podaje MB/GB, więc jego metryki nie są dotknięte; inne serwisy mogą stracić takie pola.
+- 🟡 Ryzyko resztkowe: numer klienta bez rozpoznawalnej etykiety w prozie przejdzie. Klient MCP ma traktować każdy napis w `data` jako dane od serwisu.
+- Dla serwera MCP: `meta` (np. `ksef_env`, `callback_failures_15m`) jest w `serviceText.fields.meta`, nie w `data`.
 - Osobny limit żądań dla kluczy API: poza zakresem tej gałęzi (kontekst: issue 011).

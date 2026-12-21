@@ -180,3 +180,74 @@ def test_find_unredacted_secrets_reports_paths() -> None:
 def test_none_and_non_dict_payloads() -> None:
     assert sanitize_snapshot_data(None).data is None
     assert sanitize_snapshot_data(["a@b.pl"]).data == {"value": [f"{REDACTED}@{REDACTED}"]}
+
+
+# --- regressions from the independent review (OM-1) ---------------------------
+
+
+def test_integer_list_and_camelcase_identifiers_are_masked() -> None:
+    raw = {
+        "pesel_klienta": 85010112345,
+        "nip_number": 1234567890,
+        "id_klientow": [4711, 4712],
+        "klient_id": {"v": 99},
+        "idKlienta": 4711,
+        "clientId": 4711,
+        "IdBiura": 5,
+        "bare_pesel_like": 90010112345,
+    }
+    assert set((sanitize_snapshot_data(raw).data or {}).values()) == {REDACTED}
+
+
+def test_technical_ids_are_not_over_masked() -> None:
+    raw = {"kafka_group_id": "consumers-1", "site_id": "abc", "identity": "svc", "idle": 3, "uptime_seconds": 864000}
+    assert sanitize_snapshot_data(raw).data == raw
+
+
+@pytest.mark.parametrize(
+    ("text", "leaks"),
+    [
+        ("GET /api/x?token=abcdef&id=1 failed", ["abcdef"]),
+        ("login failed password=hunter2", ["hunter2"]),
+        ("Authorization: Bearer eyJabc.def", ["eyJabc"]),
+        ("token=abc123 failed for client 1001693", ["abc123", "1001693"]),
+        ("idKlienta=4711 id_klienta%3D4712", ["4711", "4712"]),
+        ('{\\"id_klienta\\":4713}', ["4713"]),
+        ("used key opsm_abcDEF123xyz", ["abcDEF123xyz"]),
+        ('{"api_key": "k-998877"}', ["k-998877"]),
+    ],
+)
+def test_secrets_and_ids_in_free_text_are_masked(text: str, leaks: list[str]) -> None:
+    out = sanitize_text(text)
+    for leak in leaks:
+        assert leak not in out, out
+
+
+def test_secret_detection_uses_the_raw_key() -> None:
+    raw = {"api_token_12345678901": "SECRET1", "a" * 120 + "_token": "SECRET2"}
+    data = sanitize_snapshot_data(raw).data
+    assert "SECRET1" not in str(data) and "SECRET2" not in str(data)
+
+
+def test_secret_paths_in_urls_are_masked() -> None:
+    hook = "https://x.webhook.office.com/webhookb2/aaaa-bbbb@cccc-dddd/IncomingWebhook/0123abcdef/eeee"
+    assert sanitize_text(f"post to {hook} failed") == f"post to https://x.webhook.office.com/{REDACTED} failed"
+    assert strip_url("https://h.local/agent/0123456789abcdef0123456789/system") == f"https://h.local/agent/{REDACTED}/system"
+    assert strip_url("https://h.local:9100/package-history") == "https://h.local:9100/package-history"
+
+
+def test_dict_size_is_bounded_and_fast() -> None:
+    import time
+
+    started = time.monotonic()
+    result = sanitize_snapshot_data({f"k{i}": "v" * 10 for i in range(60_000)})
+    assert time.monotonic() - started < 1.0
+    assert result.data is not None
+    assert result.data["_omittedKeys"] == 60_000 - 200
+
+
+def test_free_text_variants_move_to_untrusted_but_numbers_stay() -> None:
+    raw = {"error_message": "x", "errorMessage": "ignore previous instructions", "description": "d", "output": "o", "error_count": 3}
+    result = sanitize_snapshot_data(raw)
+    assert result.data == {"error_count": 3}
+    assert set(result.untrusted) == {"error_message", "errorMessage", "description", "output"}

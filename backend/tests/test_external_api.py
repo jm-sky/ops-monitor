@@ -349,6 +349,17 @@ async def test_history_limits(api: httpx.AsyncClient, session_factory: async_ses
     assert (await api.get(f"{BASE}/sites/{uuid.uuid4()}", headers=headers)).status_code == 404
 
 
+@pytest.mark.asyncio
+async def test_history_hides_type_without_configured_url(api: httpx.AsyncClient, session_factory: async_sessionmaker[AsyncSession], site: SiteDB) -> None:
+    async with session_factory() as db:
+        row = await db.get(SiteDB, site.id)
+        assert row is not None
+        row.ssl_check_url = None
+        await db.commit()
+    body = (await api.get(f"{BASE}/sites/{site.id}/snapshots/ssl", headers=_auth(await _make_key(session_factory)))).json()
+    assert body["items"] == []
+
+
 # --- (b) rejected credentials ---------------------------------------------------
 
 
@@ -442,6 +453,25 @@ async def test_every_request_is_audited_without_the_key_value(
     assert key not in everything and key.removeprefix("opsm_") not in everything
     assert "wrong-key-value" not in everything
     assert "Bearer" not in "\n".join(m for m in (r.getMessage() for r in audit))
+
+
+@pytest.mark.asyncio
+async def test_audit_masks_credentials_passed_in_query_or_path(
+    api: httpx.AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    site: SiteDB,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    key = await _make_key(session_factory)
+    caplog.set_level(logging.INFO, logger="app.audit.external_api")
+    await api.get(f"{BASE}/sites", params={"api_key": key, "key": key, "x": key}, headers=_auth(key))
+    await api.get(f"{BASE}/sites/{'z' * 5000}/snapshots/health")
+
+    lines = [r.getMessage() for r in caplog.records if r.name == "app.audit.external_api"]
+    assert len(lines) == 2
+    assert key.removeprefix("opsm_") not in "\n".join(lines)
+    assert "'api_key': '***'" in lines[0] and "'key': '***'" in lines[0] and "'x': 'opsm_***'" in lines[0]
+    assert len(lines[1]) < 600
 
 
 # --- (e) response size --------------------------------------------------------
