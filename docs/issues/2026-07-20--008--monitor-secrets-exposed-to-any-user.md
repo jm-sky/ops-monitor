@@ -40,6 +40,15 @@ Ponieważ `POST /auth/register` jest otwarty, **każdy, kto się zarejestruje i 
   - **znalezione i poprawione:** `TeamsSender` zgłaszał `HTTPStatusError` z pełnym URL webhooka w treści, a ten trafiał do logu dispatchera (`exc_info`) i do odpowiedzi „test channel”. Teraz błąd jest sanityzowany (`from None`). Tak samo `TelegramSender`, gdzie bot token jest w URL. Testy: `backend/tests/test_alert_senders_redaction.py`.
   - **znalezione i poprawione:** loggery `httpx`/`httpcore` na INFO logują pełny URL każdego żądania (webhook, `api.telegram.org/bot<token>`). Są teraz przypięte do WARNING w `app/core/logging_config.py`. To shared core, więc trzeba przenieść zmianę do gear-stack.
 
+### Poprawki po niezależnym review (2026-12-21)
+
+- [x] Audyt `/secrets` jest też zapisywany trwale do tabeli `logs` (`LogService`, z `user_id`). Działa fail-closed: gdy wpisu nie da się zapisać, sekrety nie są zwracane (500). Pola tekstowe idą przez `%r`, co chroni przed sfałszowaniem linii logu nazwą serwisu z `\n`.
+- [x] `Cache-Control: no-store` na `/secrets`.
+- [x] Sentry: `include_local_variables=False`. Zmienne lokalne ramek (`webhook_url`, `bot_token`, nagłówki `Authorization`) trafiłyby do eventów, bo domyślny scrubber nie łapie tych nazw. Zmiana w shared core, wpisana do „Pending mirror” w `docs/SHARED_CORE.md`.
+- [x] Sendery łapią też `httpx.InvalidURL` (to nie jest `HTTPError`); w Telegramie parsowanie JSON ma osobny `try`.
+- [x] Frontend: odpowiedź z `/secrets` jest ignorowana, jeśli w trakcie żądania zmienił się wyświetlany serwis. Placeholder nowego tokenu jest przetłumaczony i nie dubluje podpowiedzi.
+- [x] Testy: override `get_current_user` jest zdejmowany nawet przy błędzie startu klienta.
+
 ### Otwarte / poza zakresem
 
 - ❓ `GET /monitor/alert-channels` (`CurrentUser`) zwraca `config` kanałów, czyli `webhook_url` Teams i `bot_token` Telegrama, **każdemu zalogowanemu użytkownikowi**. To ten sam problem co 008, do osobnego issue (wymaga też zmian w edycji kanałów we froncie).

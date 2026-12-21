@@ -4,12 +4,14 @@ import logging
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
 from app.modules.auth.dependencies import AdminOrOwnerUser, AdminUser, CurrentUser
+from app.modules.logs.router import get_log_service
+from app.modules.logs.service import LogService
 
 from .db_models import SiteDB, SiteSnapshotDB
 from .health_schema import get_health_json_schema
@@ -231,21 +233,30 @@ async def get_site_secrets(
     site_id: uuid.UUID,
     current_user: AdminOrOwnerUser,
     db: Annotated[AsyncSession, Depends(get_db)],
+    log_service: Annotated[LogService, Depends(get_log_service)],
+    response: Response,
 ) -> SiteSecretsResponse:
     site = await SiteRepository(db).get_by_id(site_id)
     if not site:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Site not found")
 
-    # Who / which site / what was set — never the values. Timestamp comes from the log formatter.
-    audit_logger.warning(
-        "monitor.site_secrets.read user_id=%s user_email=%s site_id=%s site_name=%s has_token=%s has_teams_webhook=%s",
-        getattr(current_user, "id", None),
-        getattr(current_user, "email", None),
-        site.id,
-        site.name,
-        bool(site.token),
-        bool(site.teams_webhook_url),
+    # Who / which site / what was set — never the values. `%r` on user-controlled
+    # strings prevents log-line forging (e.g. a site name containing "\n").
+    user_id = getattr(current_user, "id", None)
+    user_email = getattr(current_user, "email", None)
+    message = f"monitor.site_secrets.read user_id={user_id!r} user_email={user_email!r} site_id={str(site.id)!r} " f"site_name={site.name!r} has_token={bool(site.token)} has_teams_webhook={bool(site.teams_webhook_url)}"
+    # Durable, queryable audit trail (logs table, timestamped). Fail closed: if the
+    # read cannot be audited, the secrets are not returned (exception → 500).
+    await log_service.log_info(
+        message,
+        module="monitor",
+        function="get_site_secrets",
+        user_id=str(user_id) if user_id is not None else None,
     )
+    # Also on the stdout audit channel (timestamp from the formatter).
+    audit_logger.warning("%s", message)
+
+    response.headers["Cache-Control"] = "no-store"
     return SiteSecretsResponse(**site.to_secrets())
 
 

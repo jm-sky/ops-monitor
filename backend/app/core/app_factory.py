@@ -118,6 +118,10 @@ def init_sentry() -> None:
             ],
             # Set user context in middleware or route handlers
             send_default_pii=False,  # Don't send PII by default
+            # Frame locals can hold credentials (Teams webhook URLs, Telegram bot tokens,
+            # polling `Authorization` headers); the default scrubber only matches exact
+            # top-level names, so don't send locals at all.
+            include_local_variables=False,
             before_send=before_send,  # Filter out expected errors
         )
     except ImportError:

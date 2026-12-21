@@ -17,17 +17,20 @@ const loading = ref(false)
 // Never keep a secret for a different site than the one shown.
 watch(() => siteId, () => {
   revealed.value = null
+  loading.value = false
 })
 
 async function reveal() {
+  const requestedSiteId = siteId
   loading.value = true
   try {
-    const secrets = await monitorService.getSiteSecrets(siteId)
-    revealed.value = secrets.token ?? ''
+    const secrets = await monitorService.getSiteSecrets(requestedSiteId)
+    // Drop a late response if the shown site changed while the request was in flight.
+    if (requestedSiteId === siteId) revealed.value = secrets.token ?? ''
   } catch (error) {
     handleError(error, { fallbackMessage: t('monitor.fields.tokenRevealError', 'Failed to load the token') })
   } finally {
-    loading.value = false
+    if (requestedSiteId === siteId) loading.value = false
   }
 }
 

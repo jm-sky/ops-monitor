@@ -27,7 +27,7 @@ class TeamsSender(BaseSender):
                 resp.raise_for_status()
         except httpx.HTTPStatusError as e:
             raise RuntimeError(f"Teams webhook returned HTTP {e.response.status_code}") from None
-        except httpx.HTTPError as e:
+        except (httpx.HTTPError, httpx.InvalidURL) as e:
             raise RuntimeError(f"Teams webhook request failed: {type(e).__name__}") from None
 
     async def test(self, config: dict[str, Any]) -> str:

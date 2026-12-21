@@ -239,6 +239,7 @@ export default {
       tokenStored: 'A token is stored',
       tokenKeepHint: 'Leave blank to keep the current token.',
       tokenShow: 'Show',
+      tokenNewPlaceholder: 'New token (optional)',
       tokenHide: 'Hide',
       tokenRevealError: 'Failed to load the token',
       verifySSL: 'Verify SSL certificate',

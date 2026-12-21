@@ -239,6 +239,7 @@ export default {
       tokenStored: 'Token jest zapisany',
       tokenKeepHint: 'Zostaw puste, aby zachować obecny token.',
       tokenShow: 'Pokaż',
+      tokenNewPlaceholder: 'Nowy token (opcjonalnie)',
       tokenHide: 'Ukryj',
       tokenRevealError: 'Nie udało się pobrać tokenu',
       verifySSL: 'Weryfikuj certyfikat SSL',

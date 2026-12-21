@@ -74,7 +74,11 @@ async function submit() {
       </DialogHeader>
 
       <form class="space-y-4" @submit.prevent="submit">
-        <SiteFormFields v-model:form="form" id-prefix="edit" token-placeholder="Leave blank to keep current">
+        <SiteFormFields
+          v-model:form="form"
+          id-prefix="edit"
+          :token-placeholder="site.hasToken ? t('monitor.fields.tokenNewPlaceholder', 'New token (optional)') : undefined"
+        >
           <template v-if="site.hasToken" #token-extra>
             <SiteStoredTokenReveal :site-id="site.id" />
           </template>

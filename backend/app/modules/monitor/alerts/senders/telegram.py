@@ -30,9 +30,10 @@ class TelegramSender(BaseSender):
                     url,
                     json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"},
                 )
-                data = resp.json()
-        except httpx.HTTPError as e:
+        except (httpx.HTTPError, httpx.InvalidURL) as e:
             raise RuntimeError(f"Telegram API request failed: {type(e).__name__}") from None
+        try:
+            data = resp.json()
         except ValueError:
             raise RuntimeError(f"Telegram API returned a non-JSON response (HTTP {resp.status_code})") from None
         if not data.get("ok"):

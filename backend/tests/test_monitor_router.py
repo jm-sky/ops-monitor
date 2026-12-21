@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from app.core.csrf import CSRF_COOKIE_NAME, CSRF_HEADER_NAME
 from app.modules.auth.dependencies import get_current_user, require_admin
+from app.modules.logs.repositories import LogRepository
 from app.modules.monitor.db_models import SiteDB
 from app.modules.monitor.repositories import SiteRepository, SnapshotRepository
 from main import app
@@ -373,9 +374,16 @@ def _secret_site() -> SiteDB:
     )
 
 
+_AUDIT_DB_WRITES: list[dict[str, object]] = []
+
+
 @contextmanager
 def _patched_site_repos(site: SiteDB) -> Iterator[None]:
-    """Serve `site` from every repository read used by the site endpoints."""
+    """Serve `site` from every repository read used by the site endpoints.
+
+    DB audit writes (`LogRepository.create_log`) are captured in `_AUDIT_DB_WRITES`.
+    """
+    _AUDIT_DB_WRITES.clear()
 
     async def _get_all(_: SiteRepository) -> list[SiteDB]:
         return [site]
@@ -397,7 +405,11 @@ def _patched_site_repos(site: SiteDB) -> Iterator[None]:
     async def _latest(_: SnapshotRepository, __: uuid.UUID, ___: str) -> None:
         return None
 
+    async def _create_log(_: LogRepository, **kwargs: object) -> None:
+        _AUDIT_DB_WRITES.append(kwargs)
+
     patches: list[tuple[type, str, object]] = [
+        (LogRepository, "create_log", _create_log),
         (SiteRepository, "get_all", _get_all),
         (SiteRepository, "get_by_id", _get_by_id),
         (SiteRepository, "create", _create),
@@ -415,30 +427,31 @@ def _patched_site_repos(site: SiteDB) -> Iterator[None]:
             setattr(cls, name, fn)
 
 
-def _client_as(user_cls: type) -> TestClient:
+@contextmanager
+def _client_as(user_cls: type) -> Iterator[TestClient]:
+    """Client authenticated as `user_cls`; the override is always removed, even if startup fails."""
+
     async def _mock_current_user() -> object:
         return user_cls()
 
-    app.dependency_overrides[get_current_user] = _mock_current_user
-    return TestClient(app)
+    try:
+        app.dependency_overrides[get_current_user] = _mock_current_user
+        with TestClient(app) as client:
+            yield client
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
 
 
 @pytest.fixture(params=[_FakeUser, _FakeOwnerUser, _FakeNonAdminUser], ids=["admin", "owner", "user"])
 def any_role_client(request: pytest.FixtureRequest) -> Generator[TestClient, None, None]:
     with _client_as(request.param) as client:
-        try:
-            yield client
-        finally:
-            app.dependency_overrides.pop(get_current_user, None)
+        yield client
 
 
 @pytest.fixture
 def owner_monitor_client() -> Generator[TestClient, None, None]:
     with _client_as(_FakeOwnerUser) as client:
-        try:
-            yield client
-        finally:
-            app.dependency_overrides.pop(get_current_user, None)
+        yield client
 
 
 def _assert_no_secrets(site_payload: dict[str, object], raw_body: str) -> None:
@@ -531,6 +544,7 @@ def test_site_secrets_forbidden_for_non_admin(non_admin_monitor_client: TestClie
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
     assert _SECRET_TOKEN not in response.text
+    assert _AUDIT_DB_WRITES == []
 
 
 @pytest.mark.parametrize("client_fixture", ["monitor_client", "owner_monitor_client"])
@@ -546,6 +560,15 @@ def test_site_secrets_returned_to_admin_and_owner_and_audited(
 
     assert response.status_code == 200
     assert response.json() == {"siteId": str(site.id), "token": _SECRET_TOKEN, "teamsWebhookUrl": _SECRET_WEBHOOK}
+    assert response.headers["cache-control"] == "no-store"
+
+    # Durable audit row (logs table): who + which site, no values.
+    assert len(_AUDIT_DB_WRITES) == 1
+    db_entry = _AUDIT_DB_WRITES[0]
+    assert db_entry["user_id"] in ("admin-user-id", "owner-user-id")
+    assert str(site.id) in str(db_entry["message"])
+    assert _SECRET_TOKEN not in str(db_entry)
+    assert _SECRET_WEBHOOK not in str(db_entry)
 
     audit = [r for r in caplog.records if r.name == "app.audit.monitor_secrets"]
     assert len(audit) == 1
@@ -561,3 +584,36 @@ def test_site_secrets_404_for_unknown_site(monitor_client: TestClient) -> None:
         response = monitor_client.get(f"/api/monitor/sites/{uuid.uuid4()}/secrets")
 
     assert response.status_code == 404
+
+
+def test_site_secrets_audit_escapes_site_name(monitor_client: TestClient, caplog: pytest.LogCaptureFixture) -> None:
+    """A site name with a newline must not forge an extra audit log line."""
+    site = _secret_site()
+    site.name = "evil\nmonitor.site_secrets.read user_id='someone-else'"
+    with caplog.at_level(logging.INFO, logger="app.audit.monitor_secrets"), _patched_site_repos(site):
+        response = monitor_client.get(f"/api/monitor/sites/{site.id}/secrets")
+
+    assert response.status_code == 200
+    audit = [r.getMessage() for r in caplog.records if r.name == "app.audit.monitor_secrets"]
+    assert len(audit) == 1
+    assert "\n" not in audit[0]
+
+
+def test_site_secrets_fail_closed_when_audit_write_fails(monitor_client: TestClient) -> None:
+    """If the read cannot be audited, the secrets must not be returned."""
+    site = _secret_site()
+
+    async def _failing_create_log(_: LogRepository, **__: object) -> None:
+        raise RuntimeError("db down")
+
+    with _patched_site_repos(site):
+        original = LogRepository.create_log
+        LogRepository.create_log = _failing_create_log  # type: ignore[method-assign, assignment]
+        try:
+            with TestClient(app, raise_server_exceptions=False) as client:
+                response = client.get(f"/api/monitor/sites/{site.id}/secrets")
+        finally:
+            LogRepository.create_log = original  # type: ignore[method-assign]
+
+    assert response.status_code == 500
+    assert _SECRET_TOKEN not in response.text
