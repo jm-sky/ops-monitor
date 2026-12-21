@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -13,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from app.core.csrf import CSRF_COOKIE_NAME, CSRF_HEADER_NAME
 from app.modules.auth.dependencies import get_current_user, require_admin
+from app.modules.monitor.db_models import SiteDB
 from app.modules.monitor.repositories import SiteRepository, SnapshotRepository
 from main import app
 
@@ -25,8 +28,20 @@ def _csrf_headers(client: TestClient) -> dict[str, str]:
 
 
 class _FakeUser:
+    id = "admin-user-id"
+    email = "admin@example.com"
     isAdmin = True
     isOwner = False
+    isPremium = False
+    isActive = True
+    isEmailVerified = True
+
+
+class _FakeOwnerUser:
+    id = "owner-user-id"
+    email = "owner@example.com"
+    isAdmin = False
+    isOwner = True
     isPremium = False
     isActive = True
     isEmailVerified = True
@@ -58,7 +73,6 @@ class _FakeSite:
             "description": None,
             "healthUrl": self.health_url,
             "systemUrl": self.system_url,
-            "token": self.token,
             "tags": None,
             "enabled": True,
             "pollingHealth": 300,
@@ -67,10 +81,11 @@ class _FakeSite:
             "pollingReboot": 1800,
             "sslCheckUrl": self.ssl_check_url,
             "pollingSsl": 43200,
-            "teamsWebhookUrl": self.teams_webhook_url,
             "serverLabel": None,
             "environment": None,
             "verifySSL": True,
+            "hasToken": bool(self.token),
+            "hasTeamsWebhook": bool(self.teams_webhook_url),
             "createdAt": now,
             "updatedAt": now,
         }
@@ -327,74 +342,222 @@ def test_update_site_clearing_health_url_deletes_health_snapshots(
     assert deleted_types == ["health"]
 
 
-def test_non_admin_does_not_see_site_secrets_in_site_statuses(
-    non_admin_monitor_client: TestClient,
-) -> None:
-    """Regression test for SEC-1 (2026-07-20): a non-admin, authenticated
-    user must not see the polling bearer token or Teams webhook URL for
-    monitored sites — those are credentials, not display data."""
-    site = _FakeSite(
+# ---------------------------------------------------------------------------
+# Secrets never leave through regular responses (issue 008 / SEC-1)
+# ---------------------------------------------------------------------------
+
+_SECRET_TOKEN = "super-secret-polling-token"
+_SECRET_WEBHOOK = "https://outlook.office.com/webhook/secret-path"
+
+
+def _secret_site() -> SiteDB:
+    """A real SiteDB (not a fake) so the actual serialization path is exercised."""
+    now = datetime.now(UTC)
+    return SiteDB(
         id=uuid.uuid4(),
         name="secret-site",
         health_url="https://example.com/health",
-        token="super-secret-polling-token",
-        teams_webhook_url="https://outlook.office.com/webhook/secret",
+        system_url="https://example.com/system",
+        token=_SECRET_TOKEN,
+        teams_webhook_url=_SECRET_WEBHOOK,
+        enabled=True,
+        polling_health=300,
+        polling_system=300,
+        polling_updates=43200,
+        polling_reboot=1800,
+        polling_ssl=43200,
+        verify_ssl=True,
+        internet_facing=False,
+        created_at=now,
+        updated_at=now,
     )
 
-    async def _mock_get_all(_: SiteRepository) -> list[_FakeSite]:
+
+@contextmanager
+def _patched_site_repos(site: SiteDB) -> Iterator[None]:
+    """Serve `site` from every repository read used by the site endpoints."""
+
+    async def _get_all(_: SiteRepository) -> list[SiteDB]:
         return [site]
 
-    async def _mock_get_latest_for_sites(_: SnapshotRepository, __: list[uuid.UUID]) -> dict[uuid.UUID, dict[str, _FakeSnapshot]]:
+    async def _get_by_id(_: SiteRepository, sid: uuid.UUID) -> SiteDB | None:
+        return site if sid == site.id else None
+
+    async def _create(_: SiteRepository, data: dict[str, object]) -> SiteDB:
+        return site
+
+    async def _update(_: SiteRepository, current: SiteDB, data: dict[str, object]) -> SiteDB:
+        for key, value in data.items():
+            setattr(current, key, value)
+        return current
+
+    async def _latest_for_sites(_: SnapshotRepository, __: list[uuid.UUID]) -> dict[uuid.UUID, dict[str, object]]:
         return {}
 
-    original_get_all = SiteRepository.get_all
-    original_get_latest_for_sites = SnapshotRepository.get_latest_for_sites
-    SiteRepository.get_all = _mock_get_all  # type: ignore[method-assign, assignment]
-    SnapshotRepository.get_latest_for_sites = _mock_get_latest_for_sites  # type: ignore[method-assign, assignment]
+    async def _latest(_: SnapshotRepository, __: uuid.UUID, ___: str) -> None:
+        return None
 
+    patches: list[tuple[type, str, object]] = [
+        (SiteRepository, "get_all", _get_all),
+        (SiteRepository, "get_by_id", _get_by_id),
+        (SiteRepository, "create", _create),
+        (SiteRepository, "update", _update),
+        (SnapshotRepository, "get_latest_for_sites", _latest_for_sites),
+        (SnapshotRepository, "get_latest", _latest),
+    ]
+    originals = [(cls, name, getattr(cls, name)) for cls, name, _ in patches]
+    for cls, name, fn in patches:
+        setattr(cls, name, fn)
     try:
-        response = non_admin_monitor_client.get("/api/monitor/site-statuses")
+        yield
     finally:
-        SiteRepository.get_all = original_get_all  # type: ignore[method-assign]
-        SnapshotRepository.get_latest_for_sites = original_get_latest_for_sites  # type: ignore[method-assign]
+        for cls, name, fn in originals:
+            setattr(cls, name, fn)
+
+
+def _client_as(user_cls: type) -> TestClient:
+    async def _mock_current_user() -> object:
+        return user_cls()
+
+    app.dependency_overrides[get_current_user] = _mock_current_user
+    return TestClient(app)
+
+
+@pytest.fixture(params=[_FakeUser, _FakeOwnerUser, _FakeNonAdminUser], ids=["admin", "owner", "user"])
+def any_role_client(request: pytest.FixtureRequest) -> Generator[TestClient, None, None]:
+    with _client_as(request.param) as client:
+        try:
+            yield client
+        finally:
+            app.dependency_overrides.pop(get_current_user, None)
+
+
+@pytest.fixture
+def owner_monitor_client() -> Generator[TestClient, None, None]:
+    with _client_as(_FakeOwnerUser) as client:
+        try:
+            yield client
+        finally:
+            app.dependency_overrides.pop(get_current_user, None)
+
+
+def _assert_no_secrets(site_payload: dict[str, object], raw_body: str) -> None:
+    assert "token" not in site_payload
+    assert "teamsWebhookUrl" not in site_payload
+    assert site_payload["hasToken"] is True
+    assert site_payload["hasTeamsWebhook"] is True
+    assert _SECRET_TOKEN not in raw_body
+    assert _SECRET_WEBHOOK not in raw_body
+
+
+def test_list_sites_never_returns_secrets(any_role_client: TestClient) -> None:
+    site = _secret_site()
+    with _patched_site_repos(site):
+        response = any_role_client.get("/api/monitor/sites")
 
     assert response.status_code == 200
-    payload = response.json()
-    assert len(payload) == 1
-    assert payload[0]["site"]["token"] is None
-    assert payload[0]["site"]["teamsWebhookUrl"] is None
+    _assert_no_secrets(response.json()[0], response.text)
 
 
-def test_admin_still_sees_site_secrets_in_site_statuses(
-    monitor_client: TestClient,
+def test_list_site_statuses_never_returns_secrets(any_role_client: TestClient) -> None:
+    site = _secret_site()
+    with _patched_site_repos(site):
+        response = any_role_client.get("/api/monitor/site-statuses")
+
+    assert response.status_code == 200
+    _assert_no_secrets(response.json()[0]["site"], response.text)
+
+
+def test_get_site_never_returns_secrets(any_role_client: TestClient) -> None:
+    site = _secret_site()
+    with _patched_site_repos(site):
+        response = any_role_client.get(f"/api/monitor/sites/{site.id}")
+
+    assert response.status_code == 200
+    _assert_no_secrets(response.json()["site"], response.text)
+
+
+def test_create_and_update_site_responses_do_not_echo_secrets(monitor_client: TestClient) -> None:
+    site = _secret_site()
+    with _patched_site_repos(site):
+        created = monitor_client.post(
+            "/api/monitor/sites",
+            json={"name": "secret-site", "token": _SECRET_TOKEN, "teamsWebhookUrl": _SECRET_WEBHOOK},
+            headers=_csrf_headers(monitor_client),
+        )
+        updated = monitor_client.put(
+            f"/api/monitor/sites/{site.id}",
+            json={"token": _SECRET_TOKEN},
+            headers=_csrf_headers(monitor_client),
+        )
+
+    assert created.status_code == 201
+    _assert_no_secrets(created.json(), created.text)
+    assert updated.status_code == 200
+    _assert_no_secrets(updated.json(), updated.text)
+
+
+def test_has_flags_are_false_when_secrets_unset(monitor_client: TestClient) -> None:
+    site = _secret_site()
+    site.token = None
+    site.teams_webhook_url = ""
+    with _patched_site_repos(site):
+        response = monitor_client.get("/api/monitor/sites")
+
+    payload = response.json()[0]
+    assert payload["hasToken"] is False
+    assert payload["hasTeamsWebhook"] is False
+
+
+def test_update_without_token_keeps_existing_token(monitor_client: TestClient) -> None:
+    """Omitting `token` from the PUT body (empty input in the UI) must not clear it."""
+    site = _secret_site()
+    with _patched_site_repos(site):
+        response = monitor_client.put(
+            f"/api/monitor/sites/{site.id}",
+            json={"name": "renamed"},
+            headers=_csrf_headers(monitor_client),
+        )
+
+    assert response.status_code == 200
+    assert site.token == _SECRET_TOKEN
+    assert site.teams_webhook_url == _SECRET_WEBHOOK
+
+
+def test_site_secrets_forbidden_for_non_admin(non_admin_monitor_client: TestClient) -> None:
+    site = _secret_site()
+    with _patched_site_repos(site):
+        response = non_admin_monitor_client.get(f"/api/monitor/sites/{site.id}/secrets")
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert _SECRET_TOKEN not in response.text
+
+
+@pytest.mark.parametrize("client_fixture", ["monitor_client", "owner_monitor_client"])
+def test_site_secrets_returned_to_admin_and_owner_and_audited(
+    client_fixture: str,
+    request: pytest.FixtureRequest,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Admins still need the real token/webhook to manage sites."""
-    site = _FakeSite(
-        id=uuid.uuid4(),
-        name="secret-site",
-        health_url="https://example.com/health",
-        token="super-secret-polling-token",
-        teams_webhook_url="https://outlook.office.com/webhook/secret",
-    )
-
-    async def _mock_get_all(_: SiteRepository) -> list[_FakeSite]:
-        return [site]
-
-    async def _mock_get_latest_for_sites(_: SnapshotRepository, __: list[uuid.UUID]) -> dict[uuid.UUID, dict[str, _FakeSnapshot]]:
-        return {}
-
-    original_get_all = SiteRepository.get_all
-    original_get_latest_for_sites = SnapshotRepository.get_latest_for_sites
-    SiteRepository.get_all = _mock_get_all  # type: ignore[method-assign, assignment]
-    SnapshotRepository.get_latest_for_sites = _mock_get_latest_for_sites  # type: ignore[method-assign, assignment]
-
-    try:
-        response = monitor_client.get("/api/monitor/site-statuses")
-    finally:
-        SiteRepository.get_all = original_get_all  # type: ignore[method-assign]
-        SnapshotRepository.get_latest_for_sites = original_get_latest_for_sites  # type: ignore[method-assign]
+    client: TestClient = request.getfixturevalue(client_fixture)
+    site = _secret_site()
+    with caplog.at_level(logging.INFO, logger="app.audit.monitor_secrets"), _patched_site_repos(site):
+        response = client.get(f"/api/monitor/sites/{site.id}/secrets")
 
     assert response.status_code == 200
-    payload = response.json()
-    assert payload[0]["site"]["token"] == "super-secret-polling-token"
-    assert payload[0]["site"]["teamsWebhookUrl"] == "https://outlook.office.com/webhook/secret"
+    assert response.json() == {"siteId": str(site.id), "token": _SECRET_TOKEN, "teamsWebhookUrl": _SECRET_WEBHOOK}
+
+    audit = [r for r in caplog.records if r.name == "app.audit.monitor_secrets"]
+    assert len(audit) == 1
+    message = audit[0].getMessage()
+    assert str(site.id) in message
+    assert "@example.com" in message  # who
+    assert _SECRET_TOKEN not in message
+    assert _SECRET_WEBHOOK not in message
+
+
+def test_site_secrets_404_for_unknown_site(monitor_client: TestClient) -> None:
+    with _patched_site_repos(_secret_site()):
+        response = monitor_client.get(f"/api/monitor/sites/{uuid.uuid4()}/secrets")
+
+    assert response.status_code == 404

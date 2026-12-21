@@ -14,6 +14,7 @@ import type { Site, SiteUpdate } from '../types'
 import { siteToForm, toNullableMeta, toNullableString, toNullableTags } from '../composables/useSiteForm'
 import { monitorService } from '../services/monitorService'
 import SiteFormFields from './SiteFormFields.vue'
+import SiteStoredTokenReveal from './SiteStoredTokenReveal.vue'
 
 const open = defineModel<boolean>('open', { required: true })
 const props = defineProps<{ site: Site }>()
@@ -52,6 +53,7 @@ async function submit() {
       sslCheckUrl: toNullableString(form.value.sslCheckUrl),
       expectedMeta: toNullableMeta(form.value.expectedMeta),
     }
+    // Empty input = keep the stored token (the field is never pre-filled with it).
     if (nextToken !== null) payload.token = nextToken
     const updated = await monitorService.updateSite(props.site.id, payload)
     emit('updated', updated)
@@ -72,7 +74,11 @@ async function submit() {
       </DialogHeader>
 
       <form class="space-y-4" @submit.prevent="submit">
-        <SiteFormFields v-model:form="form" id-prefix="edit" token-placeholder="Leave blank to keep current" />
+        <SiteFormFields v-model:form="form" id-prefix="edit" token-placeholder="Leave blank to keep current">
+          <template v-if="site.hasToken" #token-extra>
+            <SiteStoredTokenReveal :site-id="site.id" />
+          </template>
+        </SiteFormFields>
 
         <DialogFooter>
           <Button type="button" variant="outline" @click="open = false">

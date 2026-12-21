@@ -173,6 +173,7 @@ function updateMetaValue(key: string, value: string) {
       v-model="form.token"
       :placeholder="props.tokenPlaceholder"
     />
+    <slot name="token-extra" />
   </div>
   <div class="flex items-center gap-3">
     <Label :for="`${props.idPrefix}-verify-ssl`">{{ $t('monitor.fields.verifySSL', 'Verify SSL certificate') }}</Label>
