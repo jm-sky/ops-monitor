@@ -12,6 +12,7 @@ from app.modules.auth.router import router as auth_router
 from app.modules.logs.router import router as logs_router
 from app.modules.monitor.alerts.router import router as alert_channels_router
 from app.modules.monitor.api_keys.router import router as api_keys_router
+from app.modules.monitor.external.router import router as external_router
 from app.modules.monitor.package_updates.router import router as package_updates_router
 from app.modules.monitor.router import router as monitor_router
 from app.modules.settings.router import router as settings_router
@@ -67,6 +68,7 @@ api_router.include_router(monitor_router, prefix="/monitor", tags=["Monitor"])
 api_router.include_router(alert_channels_router, prefix="/monitor", tags=["Alert Channels"])
 api_router.include_router(api_keys_router, prefix="/monitor", tags=["API Keys"])
 api_router.include_router(package_updates_router, prefix="/monitor", tags=["Package Updates"])
+api_router.include_router(external_router, prefix="/monitor/external", tags=["External API (read:statuses)"])
 
 # Register Two-Factor module (optional, added during development)
 try:

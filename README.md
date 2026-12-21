@@ -189,6 +189,27 @@ curl -H "Authorization: Bearer opsm_…" \
 
 Response: `{ "items": [...], "total": n }`; each item has `siteId`, `siteName`, `serverLabel`, `host` (hostname from the site's `systemUrl`), `startedAt`, `finishedAt`, `durationSeconds` (`null` without end time), `commandline`, `requestedBy`, `automatic`, `packages`. A missing, unknown, revoked, expired or wrong-scope key returns `401`.
 
+### Read-only status API for AI clients (MCP)
+
+`/api/monitor/external/*` gives an AI client (the Claude Code MCP server, planned in `mcp/`) a read-only view of site statuses. It accepts **only** an API key with scope `read:statuses`. User sessions (JWT/cookie) are rejected, and the key does not work on any other endpoint. GET only.
+
+Create one key per person and tool, named `claude-mcp-<name>`, with an expiry (90 days recommended). Add `read:package-updates` if the client should also see package history:
+
+```bash
+docker exec ops-monitor-app python -m cli monitor api-keys create claude-mcp-jan \
+  --scope read:statuses --scope read:package-updates --expires-in-days 90
+```
+
+Keep the key in the MCP server's environment (never in a repo or a prompt). Revoke it with `api-keys revoke <id>` when it is no longer needed or may have leaked, and create a new one before it expires.
+
+| Endpoint | Returns |
+|---|---|
+| `GET /external/sites` | Compact list: `id`, `name`, `environment`, `serverLabel`, `enabled`, `internetFacing`, `healthUrl`, `systemUrl`, `ip`, `tags`, plus `health` / `system` / `ssl` as `{status, polledAt}` |
+| `GET /external/sites/{id}` | The same plus `healthSnapshot` / `systemSnapshot` / `sslSnapshot` (sanitized) |
+| `GET /external/sites/{id}/snapshots/{health\|system\|ssl}?limit=` | History, newest first; `limit` 1–100, default 20 |
+
+Fields are built from an allowlist. Responses never contain `token`, `teamsWebhookUrl`, `hasToken`, `polling*`, `expectedMeta`, `description`; URLs lose userinfo and query strings. Snapshot `rawData` is sanitized server-side (`backend/app/modules/monitor/external/sanitize.py`): strings are capped at 500 characters and snapshots at 16 kB (overflow drops top-level keys and sets `_truncated`/`truncated`). URL query strings, `id_klienta=…`-style identifiers, e-mails, NIP/PESEL-like numbers and secret-like keys are masked as `***`. Free text from the service (`errors`, `reason`, `last_error`, `meta`, …) is moved to `serviceText: {untrusted: true, source: "monitored-service", fields: {<json path>: value}}`, so the client can present it as data, not instructions. Each request (key id/name, route, parameters, status) is logged on `app.audit.external_api`, never headers or response bodies.
+
 ## Polling
 
 Intervals are configurable per site in Postgres. Recommended default is background mode at **300s (5 min)**. Four types: `health`, `system`, `updates`, `reboot`. `updates` currently drives the package history sync (see below); update counts themselves come with `/system`.

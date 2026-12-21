@@ -11,7 +11,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
 SCOPE_READ_PACKAGE_UPDATES = "read:package-updates"
-ALLOWED_SCOPES: tuple[str, ...] = (SCOPE_READ_PACKAGE_UPDATES,)
+# Read-only site statuses and sanitized snapshots for AI/MCP clients (/monitor/external/*).
+SCOPE_READ_STATUSES = "read:statuses"
+ALLOWED_SCOPES: tuple[str, ...] = (SCOPE_READ_PACKAGE_UPDATES, SCOPE_READ_STATUSES)
 
 
 class ApiKeyDB(Base):
