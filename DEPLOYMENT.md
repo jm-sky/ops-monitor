@@ -126,11 +126,24 @@ The former `scripts/deploy_dev.sh` has been removed; use `bash scripts/deploy.sh
 (it will detect a dev stack automatically when that container is running).
 
 The script will:
-1. Pull latest changes from git
-2. Install frontend dependencies with pnpm
-3. Build the frontend
-4. Deploy to `/var/www/ops-monitor/dist`
-5. Rebuild and force-recreate the backend app container, then run migrations
+1. Pull latest changes from git (`DEPLOY_BRANCH`, fast-forward only)
+2. Install frontend dependencies with pnpm and build, as `DEPLOY_USER`
+3. Publish the frontend to `DEPLOY_DIR` (served in place when it is the repo's `dist/`)
+4. Rebuild and force-recreate the backend app container, then run migrations
+
+The same script serves every server; differences live in `.env` (see `.env.example`,
+"Deploy" section, and `scripts/lib/deploy_env.sh`):
+
+| Setting | Default | Example: copy to separate dir (Caddy) | Example: served in place (nginx) |
+|---|---|---|---|
+| `DEPLOY_USER` | `deploy` if it exists, else current user | `deploy` | the user who has pnpm |
+| `DEPLOY_DIR` | `/var/www/ops-monitor/dist` | `/var/www/ops-monitor/dist` | `<repo>/dist` |
+| `DEPLOY_WEB_USER` | `caddy` | `caddy` | unused |
+| `DEPLOY_NVM_DIR` / `DEPLOY_PNPM_HOME` | build user's home, then repo owner's | | |
+
+The build goes to a staging dir and replaces `dist/` only after it succeeds, so a failed
+deploy (missing pnpm, type errors, OOM) never takes the site down. sudo is requested only
+when building as another user or copying into a separate `DEPLOY_DIR`.
 
 **Important:** always rebuild and `--force-recreate` the `app` container after a `git
 pull`, even for the bind-mounted dev compose file — the process doesn't hot-reload
@@ -166,7 +179,7 @@ The workflow will fail if linting or type checking fails, preventing broken code
 2. **Pull latest changes** - `git pull`
 3. **Install dependencies** - `pnpm install --frozen-lockfile`
 4. **Build frontend** - `pnpm build`
-5. **Deploy to /var/www/ops-monitor/dist**
+5. **Deploy to `DEPLOY_DIR`** (skipped when it is the repo's `dist/`, served in place)
    - Remove old files: `sudo rm -rf /var/www/ops-monitor/dist/*`
    - Copy new build: `sudo cp -r dist/* /var/www/ops-monitor/dist/`
    - Fix ownership: `sudo chown -R caddy:deploy /var/www/ops-monitor/dist`

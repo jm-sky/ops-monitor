@@ -21,6 +21,8 @@ APP_CONTAINER_NAME="ops-monitor-app"
 
 # shellcheck source=scripts/lib/detect_compose.sh
 source "$SCRIPTS_DIR/lib/detect_compose.sh"
+# shellcheck source=scripts/lib/deploy_env.sh
+source "$SCRIPTS_DIR/lib/deploy_env.sh"
 
 COMPOSE_DIR=""
 COMPOSE_FILE=""
@@ -41,6 +43,8 @@ Options:
 Default behaviour:
   - If ops-monitor-app is running: auto-detect compose from container labels
   - If no container is running: use prod stack (root docker-compose.yml)
+  - Frontend: built as DEPLOY_USER; served in place when DEPLOY_DIR is <repo>/dist,
+    otherwise copied to DEPLOY_DIR. Settings: see scripts/lib/deploy_env.sh / .env.example.
 
 GitHub Actions uses the same script with auto-detection.
 EOF
@@ -129,24 +133,19 @@ resolve_compose_for_deploy
 echo -e "${GREEN}Starting ops-monitor deployment...${NC}"
 echo -e "${GREEN}Using compose: $(compose_display_path) (${COMPOSE_SOURCE})${NC}"
 
-setup_toolchain() {
-  if command -v pnpm >/dev/null 2>&1; then
-    return 0
-  fi
-  export NVM_DIR="/home/madeyskij/.nvm"
-  export PNPM_HOME="/home/madeyskij/.local/share/pnpm"
-  # shellcheck source=/dev/null
-  [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
-  export PATH="$PNPM_HOME:$PATH"
-}
-setup_toolchain
-
 if [ "${CI:-}" = "true" ]; then
   export GIT_SSH_COMMAND='ssh -o StrictHostKeyChecking=accept-new'
 fi
 
-# CI uses passwordless sudoers; manual deploy prompts once
-if [ "${CI:-}" != "true" ]; then
+if deploy_in_place; then
+  echo -e "${GREEN}Frontend: build as ${DEPLOY_USER}, served in place (${PROJECT_DIR}/dist)${NC}"
+else
+  echo -e "${GREEN}Frontend: build as ${DEPLOY_USER}, copy to ${DEPLOY_DIR}${NC}"
+fi
+
+# sudo is needed only to build as another user or to copy into DEPLOY_DIR.
+# CI uses passwordless sudoers; a manual deploy prompts once, up front.
+if [ "${CI:-}" != "true" ] && { build_as_other_user || ! deploy_in_place; }; then
   echo -e "${YELLOW}Requesting sudo access...${NC}"
   sudo -v
   while true; do sudo -n true; sleep 60; kill -0 "$$" || exit; done 2>/dev/null &
@@ -154,9 +153,9 @@ fi
 
 echo -e "${YELLOW}Step 1: Pulling latest changes...${NC}"
 cd "$PROJECT_DIR"
-git fetch origin main
-git checkout main
-git pull --ff-only origin main
+git fetch origin "$DEPLOY_BRANCH"
+git checkout "$DEPLOY_BRANCH"
+git pull --ff-only origin "$DEPLOY_BRANCH"
 
 echo -e "${YELLOW}Step 2: Building and deploying frontend...${NC}"
 "$SCRIPTS_DIR/frontend_build_deploy.sh"
@@ -165,4 +164,5 @@ echo -e "${YELLOW}Step 3: Restarting backend and running migrations...${NC}"
 COMPOSE_DIR="$COMPOSE_DIR" COMPOSE_FILE="$COMPOSE_FILE" "$SCRIPTS_DIR/backend_restart_migrate.sh"
 
 echo ""
-echo -e "${GREEN}Deployment complete. https://ops-monitor.dev-made.it${NC}"
+FRONTEND_URL="$(config_value FRONTEND_URL)"
+echo -e "${GREEN}Deployment complete.${FRONTEND_URL:+ ${FRONTEND_URL}}${NC}"

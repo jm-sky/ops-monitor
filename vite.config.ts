@@ -12,6 +12,8 @@ export default defineConfig(({ mode }) => {
   const envVars = loadEnv(mode, root, 'VITE_')
   const isProduction = mode === 'production'
   const sentryEnabled = !!envVars.VITE_SENTRY_DSN && !!process.env.SENTRY_AUTH_TOKEN
+  // scripts/frontend_pnpm_build.sh builds into a staging dir, then swaps it in as dist/
+  const outDir = process.env.BUILD_OUT_DIR || 'dist'
 
   return {
     define: {
@@ -30,9 +32,9 @@ export default defineConfig(({ mode }) => {
               project: process.env.SENTRY_PROJECT,
               authToken: process.env.SENTRY_AUTH_TOKEN,
               sourcemaps: {
-                assets: './dist/**',
+                assets: `./${outDir}/**`,
                 ignore: ['./node_modules'],
-                filesToDeleteAfterUpload: './dist/**/*.map',
+                filesToDeleteAfterUpload: `./${outDir}/**/*.map`,
               },
             }),
           ]
@@ -56,6 +58,7 @@ export default defineConfig(({ mode }) => {
       ignored: ['**/backend/**'],
     },
     build: {
+      outDir,
       chunkSizeWarningLimit: 600,
       sourcemap: true, // Generate source maps to satisfy Lighthouse performance audit
       cssCodeSplit: true, // Split CSS into separate chunks for better caching
