@@ -26,6 +26,7 @@
 - [x] **PUT nie zeruje sekretu przez brak pola.** `merge_config_update()`: przesłany `config` zastępuje zapisany, ale sekret pominięty albo pusty (`""`/`null`; middleware i tak zamienia `""` na `null`) zachowuje zapisaną wartość. `PUT {"enabled": false}` nie dotyka `config`. Świadomie nie da się wyczyścić sekretu przez PUT; dla Teams i Telegrama jest on wymagany.
 - [x] **Frontend.** `EditChannelDialog` przy `hasWebhookUrl`/`hasBotToken` pokazuje maskę (`ChannelStoredSecretReveal.vue`). Wartość jest pobierana dopiero po kliknięciu „Pokaż”, bez cache, a spóźniona odpowiedź po zmianie kanału jest odrzucana. Input sekretu startuje pusty (`type="password"`); pusty przy zapisie oznacza, że klucz nie jest wysyłany, czyli sekret się nie zmienia. Walidacja formularza akceptuje pusty input, jeśli sekret jest zapisany.
 - [x] **Decyzja: `GET /alert-channels` zostaje na `CurrentUser`**, bez sekretów. Uzasadnienie: strona „Kanały alertów” jest w sidebarze dla wszystkich i nie ma guarda admina. Zwykły użytkownik korzysta z listy kanałów (nazwa, typ, filtry, włączony/wyłączony) i z dziennika `alert-events`. Po tej zmianie lista nie zawiera poświadczeń, więc przejście na `AdminUser` psułoby UI bez zysku bezpieczeństwa. Dostęp do `/secrets` mają tylko admin i owner.
+- [x] **UI wg uprawnień:** `AlertChannelsPage` pokazuje przyciski Dodaj/Edytuj/Test/Włącz-Wyłącz/Usuń (i montuje dialogi) tylko przy `isAdmin`, zgodnie z `AdminUser` w backendzie. Pozostali widzą listę kanałów i dziennik alertów tylko do odczytu. Spec: `AlertChannelsPage.spec.ts`.
 - [x] **Testy regresyjne** (`backend/tests/test_alert_channels_router.py`, na prawdziwym `AlertChannelDB`):
   - list i detal dla admina, ownera i usera nie zawierają wartości ani kluczy `webhook_url`/`bot_token`
   - create, update i test dla każdej roli: admin dostaje 2xx bez sekretów, owner i user dostają 403 bez sekretów
@@ -51,4 +52,3 @@
 
 - ❓ Zwykły użytkownik nadal widzi adresy odbiorców kanałów email (`to`) i `chat_id` Telegrama. Nie są to poświadczenia (`chat_id` bez bot tokena nie pozwala pisać), ale adresy email to dane osobowe. Do decyzji, czy je ukryć przed nie-adminami.
 - ❓ `AdminUser` (`require_admin`) nie przepuszcza ownera, więc owner może odczytać sekrety, ale nie może tworzyć, edytować ani testować kanałów (403). Tak samo jest przy serwisach. Problem istniał wcześniej, nie zmieniam go tutaj.
-- ❓ UI pokazuje przyciski Dodaj/Edytuj/Test/Usuń także zwykłym użytkownikom (backend zwraca 403). Kosmetyka, do osobnego zadania.

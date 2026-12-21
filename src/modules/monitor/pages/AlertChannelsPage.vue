@@ -10,6 +10,7 @@ import Button from '@/components/ui/button/Button.vue'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import AuthenticatedLayout from '@/layouts/AuthenticatedLayout.vue'
 import { useHandleError } from '@/shared/composables/useHandleError'
+import { usePermissions } from '@/shared/composables/usePermissions'
 import type { AlertChannel, AlertChannelType, AlertEvent } from '../types/alerts'
 import AddChannelDialog from '../components/AddChannelDialog.vue'
 import ChannelFiltersSummary from '../components/ChannelFiltersSummary.vue'
@@ -19,6 +20,8 @@ import { alertChannelService } from '../services/alertChannelService'
 
 const { t } = useI18n()
 const { handleError } = useHandleError()
+// Create/update/test/delete require `AdminUser` server-side (owner alone is not enough).
+const { isAdmin: canManageChannels } = usePermissions()
 
 const channels = ref<AlertChannel[]>([])
 const events = ref<AlertEvent[]>([])
@@ -145,7 +148,7 @@ onMounted(load)
 <template>
   <AuthenticatedLayout>
     <CommonPageHeader :label="t('monitor.alerts.title', 'Alert channels')" :icon="Bell">
-      <template #actions>
+      <template v-if="canManageChannels" #actions>
         <Button size="sm" @click="showAddDialog = true">
           <Plus class="size-4" />
           {{ t('monitor.alerts.addChannel', 'Add channel') }}
@@ -172,38 +175,40 @@ onMounted(load)
             <Badge :variant="ch.enabled ? 'success' : 'secondary'">
               {{ ch.enabled ? t('monitor.enabled', 'Enabled') : t('monitor.disabled', 'Disabled') }}
             </Badge>
-            <Button
-              variant="ghost"
-              size="sm"
-              :disabled="testingId === ch.id"
-              @click="testChannel(ch)"
-            >
-              <Send class="size-4" />
-              {{ t('monitor.alerts.test', 'Test') }}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              @click="editChannel(ch)"
-            >
-              <Pencil class="size-4" />
-              {{ t('common.edit', 'Edit') }}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              @click="toggleEnabled(ch)"
-            >
-              {{ ch.enabled ? t('common.disable', 'Disable') : t('common.enable', 'Enable') }}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              :disabled="deletingId === ch.id"
-              @click="deleteChannel(ch)"
-            >
-              <Trash2 class="size-4 text-destructive" />
-            </Button>
+            <template v-if="canManageChannels">
+              <Button
+                variant="ghost"
+                size="sm"
+                :disabled="testingId === ch.id"
+                @click="testChannel(ch)"
+              >
+                <Send class="size-4" />
+                {{ t('monitor.alerts.test', 'Test') }}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                @click="editChannel(ch)"
+              >
+                <Pencil class="size-4" />
+                {{ t('common.edit', 'Edit') }}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                @click="toggleEnabled(ch)"
+              >
+                {{ ch.enabled ? t('common.disable', 'Disable') : t('common.enable', 'Enable') }}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                :disabled="deletingId === ch.id"
+                @click="deleteChannel(ch)"
+              >
+                <Trash2 class="size-4 text-destructive" />
+              </Button>
+            </template>
           </div>
         </CardHeader>
       </Card>
@@ -217,7 +222,7 @@ onMounted(load)
       <p class="text-sm">
         {{ t('monitor.alerts.noChannelsHint', 'Add a channel to receive alerts when site status changes.') }}
       </p>
-      <Button @click="showAddDialog = true">
+      <Button v-if="canManageChannels" @click="showAddDialog = true">
         <Plus class="size-4" />
         {{ t('monitor.alerts.addChannel', 'Add channel') }}
       </Button>
@@ -253,19 +258,21 @@ onMounted(load)
       </p>
     </div>
 
-    <AddChannelDialog v-model:open="showAddDialog" @created="onCreated" />
-    <EditChannelDialog
-      v-if="channelToEdit"
-      v-model:open="showEditDialog"
-      :channel="channelToEdit"
-      @updated="onUpdated"
-    />
-    <ConfirmDialog
-      v-model:open="showDeleteDialog"
-      :title="t('monitor.alerts.deleteConfirm', 'Delete channel?')"
-      :description="deleteConfirmDescription"
-      :loading="deletingId !== null"
-      @confirm="confirmDelete"
-    />
+    <template v-if="canManageChannels">
+      <AddChannelDialog v-model:open="showAddDialog" @created="onCreated" />
+      <EditChannelDialog
+        v-if="channelToEdit"
+        v-model:open="showEditDialog"
+        :channel="channelToEdit"
+        @updated="onUpdated"
+      />
+      <ConfirmDialog
+        v-model:open="showDeleteDialog"
+        :title="t('monitor.alerts.deleteConfirm', 'Delete channel?')"
+        :description="deleteConfirmDescription"
+        :loading="deletingId !== null"
+        @confirm="confirmDelete"
+      />
+    </template>
   </AuthenticatedLayout>
 </template>
