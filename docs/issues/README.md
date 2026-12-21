@@ -48,6 +48,7 @@ Po zmianie statusu zaktualizuj zarówno plik zadania, jak i tabelę na tej stron
 | 013 | 2026-07-20 | `done` | Podbić floory pip z aktywnymi CVE (Pillow, jinja2, python-dotenv) | [2026-07-20--013--pip-floor-cve-bump.md](./2026-07-20--013--pip-floor-cve-bump.md) |
 | 014 | 2026-07-22 | `done` | OAuth session machinery + server-side state (backport 036+037) | [2026-07-22--014--oauth-session-and-state-backport.md](./2026-07-22--014--oauth-session-and-state-backport.md) |
 | 015 | 2026-12-21 | `done` | Sekrety kanałów alertów (webhook Teams, bot token Telegrama) w odpowiedziach API | [2026-12-21--015--alert-channel-secrets-exposed.md](./2026-12-21--015--alert-channel-secrets-exposed.md) |
+| 016 | 2026-12-21 | `done` | OM-1: tylko-odczytowe API statusów dla klienta AI (MCP), zakres `read:statuses` | [2026-12-21--016--external-read-api-for-mcp.md](./2026-12-21--016--external-read-api-for-mcp.md) |
 
 ## Szablon nowego zadania
 

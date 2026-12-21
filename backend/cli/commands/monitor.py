@@ -394,7 +394,7 @@ monitor_app.add_typer(api_keys_app, name="api-keys")
 @api_keys_app.command("create")
 def api_keys_create(
     name: str = typer.Argument(..., help="Label, e.g. worklog-automation"),
-    scope: list[str] = typer.Option(["read:package-updates"], "--scope", "-s", help="Scope to grant (repeatable)"),
+    scope: list[str] = typer.Option(["read:package-updates"], "--scope", "-s", help="Scope to grant (repeatable): read:package-updates, read:statuses"),
     expires_in_days: int | None = typer.Option(None, "--expires-in-days", min=1, help="Optional expiry"),
 ) -> None:
     """Create an API key. The plaintext key is printed once and cannot be recovered."""
